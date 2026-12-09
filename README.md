@@ -1,112 +1,118 @@
-# 3D Hands for All
-<img src="imgs/UI_sample.png" width="640">
+# 3DHandsForAll · 多视角 MANO 手部标注修正工具
 
-We introduce a 3D hand pose annotation tool that can annotate using a single RGB image. This tool enables you to provide an arbitrary number of 2D keypoints and automatically optimize the MANO hand pose to fit the provided keypoints. It also allows full control of all joint rotations (with physical constraints) for more refined annotation. In addition, we provide pretrained 2D and 3D models to enable automatic annotation. However, manual refinement might be needed for higher accuracy as the estimated 2D/3D keypoints can be imperfect.
+本项目基于 [AlextheEngineer/3DHandsForAll](https://github.com/AlextheEngineer/3DHandsForAll) 改造，专注于**六视角手部序列中 MANO 拟合结果的人工校对与精细修正**。
 
-Existing annotation methods rely on multi-view settings or depth cameras. Consequently, the collected color-based hand images are captured with laboratory environments as background. The limitation in quantity and diversity of 3D hand pose data in the community makes it challenging for learning-based models to generalize to scenes in the wild. This tool gives everyone the ability to obtain 3D hand pose data using monocular RGB images. If you need hand data in your specific domain to improve model performance, you might benefit from annotating data in your target domain. It is used in our paper [Ego2HandsPose: A Dataset for Egocentric Two-hand 3D Global Pose Estimation](https://arxiv.org/abs/2206.04927) for the annotation of the Ego2Hands dataset, which can be used to composite two-hand training images with significantly higher quantity and diversity. Click here for more details on [Ego2Hands](https://github.com/AlextheEngineer/Ego2Hands).
+编辑器读取同步 RGB 图像、相机标定和统一格式的预拟合 MANO 参数，提供多视角投影叠加、独立三维预览、逐帧精细调节与异常处理能力，最终输出整段 `mano.npz` 标注结果。本工具不执行图像去畸变、自动估计或重新拟合。
 
-Download link for Ego2HandsPose:
-[train](https://app.box.com/s/y5jx4g8cbqikcsgb2jx5g3ymqx71updj)
-[test](https://app.box.com/s/wwze8ksixxinixkiq79eb84kulhdb8zm)
+## 核心功能
 
-## Environment Setup
+- **六视角与专注视图**：2×3 平铺同步浏览六个相机视角，支持双击放大至单视角专注模式、滚轮缩放与拖动平移，以及完整显示/铺满切换。
+- **网格与 21 点骨架叠加**：在所有视角中互斥切换 **MANO 网格** 或 **OpenPose 21 点骨架** 叠加，支持透明度调节与一键隐藏叠加查看原图。
+- **独立 3D 预览窗口**：内置基于 Qt WebEngine（PySide6）的三维视图，实时同步当前帧有效双手的相对空间位置，支持旋转、缩放、平移、线框切换及左右手独立显隐，无需联网或外部浏览器。
+- **精细参数调节**：按「整体、手指、手型、精确」分组调节 MANO 参数；**手型（betas）整段共享**，姿态与平移按帧独立，支持沿选中相机方向键盘微调。
+- **序列导航与异常修复**：
+  - 顶部可拖动时间轴、上一帧/下一帧与帧号跳转，支持进入缺少有效预测的帧。
+  - **标记无手**：明确记录偶发误检（与原始漏检区分）。
+  - **从参考帧修复**：从其他同侧有效帧预览并复制姿态与位姿到当前帧，便于快速修复漏检或严重错位。
+- **显式保存与安全写入**：仅在点击「保存」或按 `Ctrl+S` 时以原子替换方式写入整段结果，带并发冲突检测；直接关闭窗口将丢弃未保存修改。
 
-### Multi-view editor (recommended)
+## 环境要求与安装
 
-The multi-view editor uses a locked uv environment (Python 3.10, CPU PyTorch):
+- **包管理**：[uv](https://docs.astral.sh/uv/) `>= 0.9.16` 和 `git`
+- **Python 与依赖**：由 `uv` 自动管理 Python 3.10、CPU 版 PyTorch、PySide6 等依赖（配置见 [pyproject.toml](pyproject.toml) 与 [uv.lock](uv.lock)），无需 CUDA 或 PyTorch3D
+- **桌面环境**：需要可用的图形显示环境（Tk 与 Qt 系统依赖；Linux 若提示缺少 `libGL.so.1` 请通过系统包管理器安装）
+- **MANO 模型资产**：需自行从官方获取授权的 MANO v1.2 模型文件（包含 `MANO_LEFT.pkl` 和 `MANO_RIGHT.pkl`），默认读取路径为 `~/models/mano`，也可通过 `--mano-root` 指定
 
 ```bash
-uv sync
+uv sync --locked
 uv run python pose_annotator.py --help
 ```
 
-See [MULTIVIEW.md](MULTIVIEW.md) for MANO assets, input data, launch commands,
-and migrating an existing environment. This environment does not include the
-legacy single-view CUDA/PyTorch3D prediction and fitting pipeline below.
+> 若终端配置了自定义 PyPI 镜像环境变量，严格复现锁文件时可传入 `--default-index https://pypi.org/simple`。更多环境迁移与排查细节见 [MULTIVIEW.md](MULTIVIEW.md)。
 
-### Legacy single-view editor
+## 数据目录结构
 
-* We used the following steps to set up the proper environment in Anaconda on a Windows 10 machine:
-  > conda create --name hand3d_env python=3.7\
-  > conda activate hand3d_env\
-  > conda install -c conda-forge opencv\
-  > conda install pytorch torchvision torchaudio cudatoolkit=10.1 -c pytorch (see https://pytorch.org/ for a proper setting specific for your machine)\
+编辑器支持**固定数据集目录**快捷启动（推荐）以及**自定义路径**启动，详细字段与坐标约定见 [MANO_INPUT.md](MANO_INPUT.md)。
 
-* To install MANO hand, download the repository from https://github.com/hassony2/manopth and move the root folder into "models/MANO_layer". The "setup.py" file should be located at "models/MANO_layer/manopth/setup.py". To install, navigate to the same directory "setup.py" is located in and run
-  > pip install .
+```text
+<dataset_root>/
+└── hand_annotations/
+    ├── inputs/
+    │   └── manifest.json       # 图像相对路径、帧顺序与六相机标定（只读）
+    ├── predictions/
+    │   ├── mano.npz            # 预拟合的统一 MANO 参数（只读）
+    │   └── metadata.json
+    └── final/
+        ├── mano.npz            # 人工修正后的整段输出（保存后生成）
+        └── metadata.json
+```
 
-* To install pytorch3d, please follow the official instructions [here](https://github.com/facebookresearch/pytorch3d/blob/main/INSTALL.md).
+## 快速启动
 
-## Download Pretrained Models
-* Download the following models and place them in the "models_saved" directory.
+### 1. 固定数据集目录（推荐）
 
-* Model 2D (https://drive.google.com/file/d/1hyba-Q_rCqHGrYVQgni7v_4Wbd-wsNpP/view?usp=share_link)
+只需传入数据集根目录，所有路径均会自动解析默认值：
+- `--project`：`<dataset_root>/hand_annotations/inputs/manifest.json`
+- `--output`：`<dataset_root>/hand_annotations/final`
+- `--input`：若 `final/mano.npz` 已存在则**自动恢复**已有修正，否则读取 `predictions/mano.npz`
+- `--mano-root`：默认 `~/models/mano`
 
-* Model 3D 3rd-person (https://drive.google.com/file/d/1Z9ThKF9bdrDhK2D3QRA_ZCBtdvA1TF4x/view?usp=share_link)
+```bash
+uv run python pose_annotator.py /path/to/dataset
+```
 
-* Model 3D egocentric (https://drive.google.com/file/d/1twz0yQM6WCKm3Jk54oPVPVJDZF_g-3C6/view?usp=share_link)
+如果 MANO 模型不在默认目录 `~/models/mano`，再额外传入 `--mano-root /path/to/mano/models` 即可。
 
-## Usage
-<img src="imgs/general_intro.png" width="640">
+### 2. 自定义路径启动
 
-Run the following command to load the sample images from various datasets for annotation. You should see an UI similar to the image above.
-  > python pose_annotator.py
+当清单、预测文件或输出目录不按上述默认结构存放时，可显式指定各路径：
 
-The original image is padded to be square (shown in #6), which matches the image resolution of the rendered MANO hand image (shown in #7). The goal is to generate a MANO hand model that matches the hand in the image. Since the camera intrinsics are unknown, the resulting MANO hand's exact global 3D joint locations are based on the camera intrinsics of the rendering camera.
+```bash
+uv run python pose_annotator.py \
+  --project /path/to/project/inputs/manifest.json \
+  --input /path/to/project/predictions/model_v1/mano.npz \
+  --mano-root /path/to/mano/models \
+  --output /path/to/project/final
+```
 
-* Note that we only support the right hand. For annotating the left hand, simply click the "Flip" button. Hand side info will be recorded in file name when saving.
+常用可选参数：
+- `--hand-side {left,right}`：初始编辑手（默认 `right`）
+- `--frame-id <ID>`：打开清单中的指定帧（默认第一帧）
+- `--input <PATH>`：显式指定初始 `mano.npz`（优先级高于自动恢复；继续已有修正时**不要**传入旧预测）
 
-### 2D Keypoint Annotation
-  * Manual Mode
+> 如需从 HO-Cap 导出包转换为本工具格式，仓库内提供了独立适配器示例 [hocap_adapter.py](hocap_adapter.py)，用法见 [MULTIVIEW.md](MULTIVIEW.md#独立-ho-cap-转换示例)。
 
-Although the MANO parameters are controllable using the sliders that control the joint rotations (e.g. #2, #4, #5) and root joint location (#3), we want to minimize the need for manual annotation. To this end, the tool enables the user to annotate 2D keypoints by first using the joint selection slider (#1), then click either the original image (#6) or the magnified image (#8). To select the magnifying region, simply right click on the original image (#6) and scroll to adjust the cropping size. 
+## 常用操作与快捷键
 
-  * Auto Mode
+| 操作 / 快捷键 | 说明 |
+| --- | --- |
+| `Ctrl+S` | 保存整段标注到 `final/mano.npz`（与 `metadata.json`） |
+| `Ctrl+Z` / `Ctrl+Y` | 当前帧内撤销 / 重做（连续拖动或按住微调会合并为单条记录） |
+| 单击相机视图 | 选中当前参考相机 |
+| 双击相机视图 / `Esc` | 进入单视角专注视图 / 返回六视角视图 |
+| 滚轮 / 左键拖动（视图内） | 缩放 / 平移画面 |
+| 方向键 / `PgUp` / `PgDn` | 沿选中相机视角平面移动手部 / 调整深度（按住 `Shift` 为 1/10 步长） |
+| 顶部时间轴 | 拖动快速浏览整段序列（切帧仅保留内存修改，不写盘） |
+| 点击「三维视图」 | 打开内置 3D 预览窗口（左键旋转、滚轮缩放、右键平移） |
 
-To simplify the 2D keypoint annotation process, we pretrained a HRNet on Ego2HandsPose, HIU-DMTL and FreiHand. To automatically predict the 2D keypoints, simply provide the hand detection bounding box and click "Pred 2D". Manual refinement of certain keypoints might be needed.
+> **保存说明**：切帧和切换左右手都会在内存中保留未保存修改，但**直接关闭软件不会弹窗确认也不会自动保存**，请留意状态栏的未保存提示并及时按 `Ctrl+S`。
 
-### 3D Hand Fitting
-  * Manual Mode
+## 测试与验证
 
-Given an arbitrary number of annotated 2D keypoints, follow these steps:
+仓库在 `tests/` 下提供了覆盖格式契约、稀疏帧对齐、手部修复、时间轴、手动保存与并发冲突、3D 预览及 Tk 交互的单元测试：
 
-1. button "Fit root" fits the hand using only the wrist joint (joint#0 needs to be annotated)
+```bash
+uv run python -m unittest discover -s tests -v
+```
 
-2. To fit the MANO hand from the default pose, you would first need to adjust the global orientation sliders (shown in #2) to give the hand a good initial point. 
+> 缺少本地 MANO 模型、示例数据或桌面显示环境时，对应的集成测试会自动跳过。
 
-3. With a good initial pose, you can then click "Fit 2D" to gradient descent into the global minimum given the annotated 2D keypoints. Due to the lack of depth info, sometimes there are two plausible solution for the same set of 2D keypoints. In this case, you can either manually rotate the finger(s) to be closer to the real solution and then press "Fit 2D". 
+## 相关文档
 
-4. Use "Toggle" button to see if the rendered hand overlays with the hand in the image well. When automatic fitting does not yield a perfect solution, the user can always manually adjust the joint rotations for some small final adjustments. 
+- [MULTIVIEW.md](MULTIVIEW.md)：多视角模式详细安装、HO-Cap 转换示例、编辑细节与能力边界
+- [MANO_INPUT.md](MANO_INPUT.md)：`manifest.json`、`mano.npz` 与 `metadata.json` 输入输出规范
 
-5. Final slight adjustments using manual refinement. For detailed control of each finger, the 3 sliders on the left control the 3D rotation of the first joint of the specific finger (shown in #4). The 3 sliders on the right control the 1D rotation of the first, second and third joint of the specific finger. 
+## 原项目与引用
 
-  * Auto Mode
+本仓库基于 [AlextheEngineer/3DHandsForAll](https://github.com/AlextheEngineer/3DHandsForAll) 开发。**无参数启动**（`pose_annotator.py`）仍保留原项目的单视角编辑器入口；单视角模式的安装方法、预训练权重及使用说明请查阅[上游 README](https://github.com/AlextheEngineer/3DHandsForAll/blob/main/README.md)。
 
-To simplify the overall fitting process, we pretrained a custom Resnet on MANO3DHands (see paper) for 3D canonical pose estimation. After a hand detection box is provided, you can simply click "Pred 3D 3rd" or "Pred 3D ego" (trained on MANO3DHands's 3rd person and egocentric version respectively) to automatically predict the 2D keypoints, 3D canonical keypoints, and fit the hand. "Pred 3D 3rd" works well in general for all viewpoints. "Pred 3D ego" should work better for egocentric viewpoint. Manual refinement might be needed depending on the 2D/3D estimation accuracy. 
-
-### Final Validation
-It can be hard to thoroughly examine the 3D pose from a single view. To validate the hand pose from other views, click the "freeze" button next to the global orientation sliders (#2). You can now change the global orientation freely to view the hand pose from different angles. After validation, click the "restore" button to restore the previously saved global orientation.
-
-### Saving
-To save the hand pose, click the "Save" button, which will save the MANO parameters, 3D global joint locations and 2D image joint locations in the same directory for the input images.
-
-  * MANO file
-
-This ndarray contains 51 values. The first 3 values contain the global 3D root joint location (x: increases going right. y: increases going down. z: increases going away from camera origin). The next 3 values contain the global orientation for the hand pose (rotational values for the root joint). The remaining 45 values contain rotations for 15 hand joints (finger tip does not have a rotation).
-
-  * 3D Global Keypoints file
-
-This ndarray has shape of [21, 3], which contains the 3D global joint location (in cm) for all 21 joints.
-
-  * 2D Global Keypoints file
-
-This ndarray has shape of [21, 2], which contains the 2D joint location ((row, col) in percentages, so they are invariant to image scaling) for all 21 joints. 
-
-## License
-This tool can be used freely for scientific or commercial purposes. If you use this tool for data annotation of your research, please cite the corresponding [paper](https://arxiv.org/abs/2206.04927).
-
-## Six-view manual MANO correction
-
-新增 `--project inputs/manifest.json` 模式：读取图像相对路径、明确标定和统一多视角 MANO 参数，复用现有 Tk 滑块进行中文六视角人工修正。输出整段 `final/mano.npz` 与 `metadata.json`，支持共享手型、自动恢复已有 final；不运行估计、同步或去畸变。
-
-[运行与测试说明](MULTIVIEW.md) · [统一输入输出规范](MANO_INPUT.md)。HO-Cap 转换作为独立 CLI 示例，编辑器不依赖估计器原生格式。
